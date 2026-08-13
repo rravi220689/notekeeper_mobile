@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/note.dart';
 import '../services/database_helper.dart';
+import '../services/api_service.dart';
 
 enum NoteViewMode { workspace, pinned, archived, trash }
 
@@ -19,6 +20,7 @@ class NoteProvider extends ChangeNotifier {
   String _searchQuery = '';
   String _selectedCategory = 'All';
   bool _isLoading = true;
+  bool _isSyncing = false;
 
   List<Note> get notes => _notes;
   Map<String, int> get stats => _stats;
@@ -26,15 +28,23 @@ class NoteProvider extends ChangeNotifier {
   String get searchQuery => _searchQuery;
   String get selectedCategory => _selectedCategory;
   bool get isLoading => _isLoading;
+  bool get isSyncing => _isSyncing;
 
   NoteProvider() {
     loadNotes();
   }
 
-  Future<void> loadNotes() async {
-    _isLoading = true;
+  Future<void> syncWithServer() async {
+    _isSyncing = true;
     notifyListeners();
 
+    await ApiService.syncNotesWithServer();
+
+    _isSyncing = false;
+    await _refreshLocalState();
+  }
+
+  Future<void> _refreshLocalState() async {
     bool? isPinnedFilter;
     bool? isArchivedFilter;
     bool? isDeletedFilter;
@@ -71,6 +81,16 @@ class NoteProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> loadNotes() async {
+    _isLoading = true;
+    notifyListeners();
+
+    await _refreshLocalState();
+
+    // Trigger async background sync with server
+    syncWithServer();
+  }
+
   void setViewMode(NoteViewMode mode) {
     _currentViewMode = mode;
     loadNotes();
@@ -86,50 +106,65 @@ class NoteProvider extends ChangeNotifier {
     loadNotes();
   }
 
+  void setCategoryFilter(String? category) {
+    _selectedCategory = category ?? 'All';
+    loadNotes();
+  }
+
   Future<void> addNote(Note note) async {
     await DatabaseHelper.instance.insertNote(note);
     await loadNotes();
+    ApiService.syncNotesWithServer();
   }
 
   Future<void> updateNote(Note note) async {
-    await DatabaseHelper.instance.updateNote(note);
+    await DatabaseHelper.instance.updateNote(note.copyWith(isSynced: false));
     await loadNotes();
+    ApiService.syncNotesWithServer();
   }
 
   Future<void> togglePin(Note note) async {
     final updated = note.copyWith(
       isPinned: !note.isPinned,
+      isSynced: false,
       updatedAt: DateTime.now(),
     );
     await DatabaseHelper.instance.updateNote(updated);
     await loadNotes();
+    ApiService.syncNotesWithServer();
   }
 
   Future<void> toggleArchive(Note note) async {
     final updated = note.copyWith(
       isArchived: !note.isArchived,
+      isSynced: false,
       updatedAt: DateTime.now(),
     );
     await DatabaseHelper.instance.updateNote(updated);
     await loadNotes();
+    ApiService.syncNotesWithServer();
   }
 
   Future<void> moveToTrash(Note note) async {
     final updated = note.copyWith(
       isDeleted: true,
+      isSynced: false,
       updatedAt: DateTime.now(),
     );
     await DatabaseHelper.instance.updateNote(updated);
     await loadNotes();
+    ApiService.syncNotesWithServer();
   }
 
   Future<void> restoreFromTrash(Note note) async {
     final updated = note.copyWith(
       isDeleted: false,
+      isSynced: false,
       updatedAt: DateTime.now(),
     );
     await DatabaseHelper.instance.updateNote(updated);
     await loadNotes();
+    ApiService.syncNotesWithServer();
   }
 
   Future<void> deletePermanently(int noteId) async {

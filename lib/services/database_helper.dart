@@ -20,8 +20,9 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 1,
+      version: 2,
       onCreate: _createDB,
+      onUpgrade: _onUpgrade,
     );
   }
 
@@ -34,6 +35,7 @@ class DatabaseHelper {
         is_pinned INTEGER NOT NULL DEFAULT 0,
         is_archived INTEGER NOT NULL DEFAULT 0,
         is_deleted INTEGER NOT NULL DEFAULT 0,
+        is_synced INTEGER NOT NULL DEFAULT 0,
         category TEXT NOT NULL DEFAULT 'General',
         tags TEXT,
         share_email TEXT,
@@ -62,11 +64,19 @@ class DatabaseHelper {
 
     await db.insert('notes', Note(
       title: '💡 Quick Tips & Features',
-      content: '- **Search**: Use top search bar to filter instantly.\n- **Archive**: Hide completed notes from main workspace.\n- **Trash**: Soft delete notes and restore whenever needed.\n- **Backend Sync**: Configure custom API server in Settings.',
+      content: '- **Search**: Use top search bar to filter instantly.\n- **Archive**: Hide completed notes from main workspace.\n- **Trash**: Soft delete notes and restore whenever needed.\n- **Backend Sync**: Automatically syncs with http://rravi.ddns.net:4000 when online.',
       isPinned: false,
       category: 'Features',
       tags: ['Tips', 'Guide'],
     ).toMap());
+  }
+
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 2) {
+      try {
+        await db.execute('ALTER TABLE notes ADD COLUMN is_synced INTEGER NOT NULL DEFAULT 0');
+      } catch (_) {}
+    }
   }
 
   Future<int> insertNote(Note note) async {
@@ -124,6 +134,49 @@ class DatabaseHelper {
     );
 
     return result.map((json) => Note.fromMap(json)).toList();
+  }
+
+  Future<List<Note>> getUnsyncedNotes() async {
+    final db = await instance.database;
+    final result = await db.query(
+      'notes',
+      where: 'is_synced = 0 AND is_deleted = 0',
+    );
+    return result.map((json) => Note.fromMap(json)).toList();
+  }
+
+  Future<void> markAsSynced(int id) async {
+    final db = await instance.database;
+    await db.update(
+      'notes',
+      {'is_synced': 1},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  Future<void> upsertRemoteNotes(List<Note> remoteNotes) async {
+    final db = await instance.database;
+    for (var rNote in remoteNotes) {
+      final existing = await db.query(
+        'notes',
+        where: 'id = ?',
+        whereArgs: [rNote.id],
+      );
+      if (existing.isNotEmpty) {
+        await db.update(
+          'notes',
+          rNote.copyWith(isSynced: true).toMap(),
+          where: 'id = ?',
+          whereArgs: [rNote.id],
+        );
+      } else {
+        await db.insert(
+          'notes',
+          rNote.copyWith(isSynced: true).toMap(),
+        );
+      }
+    }
   }
 
   Future<Note?> getNoteById(int id) async {

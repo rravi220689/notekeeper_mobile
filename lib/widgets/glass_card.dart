@@ -9,6 +9,7 @@ class GlassCard extends StatelessWidget {
   final VoidCallback? onTap;
   final double borderRadius;
   final Color? customBgColor;
+  final bool hasGlow;
 
   const GlassCard({
     super.key,
@@ -18,27 +19,36 @@ class GlassCard extends StatelessWidget {
     this.onTap,
     this.borderRadius = 24.0,
     this.customBgColor,
+    this.hasGlow = true,
   });
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final defaultBg = isDark ? AppTheme.darkGlassBg : AppTheme.lightGlassBg;
-    final borderColor = isDark ? AppTheme.darkGlassBorder : AppTheme.lightGlassBorder;
+    final defaultBg = isDark
+        ? const Color(0xFF0F172A).withValues(alpha: 0.8)
+        : Colors.white.withValues(alpha: 0.8);
 
     return Container(
       margin: margin ?? EdgeInsets.zero,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(borderRadius),
         boxShadow: [
-          BoxShadow(
-            color: isDark
-                ? Colors.black.withValues(alpha: 0.4)
-                : AppTheme.brandPrimary.withValues(alpha: 0.1),
-            blurRadius: 24,
-            spreadRadius: -2,
-            offset: const Offset(0, 10),
-          ),
+          if (hasGlow)
+            BoxShadow(
+              color: isDark
+                  ? AppTheme.brandSecondary.withValues(alpha: 0.25)
+                  : AppTheme.brandPrimary.withValues(alpha: 0.15),
+              blurRadius: 28,
+              spreadRadius: -2,
+              offset: const Offset(0, 10),
+            )
+          else
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.1),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
+            ),
         ],
       ),
       child: ClipRRect(
@@ -55,18 +65,23 @@ class GlassCard extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: customBgColor ?? defaultBg,
                   borderRadius: BorderRadius.circular(borderRadius),
-                  border: Border.all(color: borderColor, width: 1.2),
+                  border: Border.all(
+                    color: isDark
+                        ? AppTheme.brandSecondary.withValues(alpha: 0.45)
+                        : AppTheme.lightGlassBorder,
+                    width: 1.4,
+                  ),
                   gradient: LinearGradient(
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                     colors: isDark
                         ? [
-                            Colors.white.withValues(alpha: 0.08),
-                            Colors.white.withValues(alpha: 0.02),
+                            AppTheme.brandSecondary.withValues(alpha: 0.18),
+                            Colors.white.withValues(alpha: 0.03),
                           ]
                         : [
-                            Colors.white.withValues(alpha: 0.85),
-                            Colors.white.withValues(alpha: 0.65),
+                            Colors.white.withValues(alpha: 0.92),
+                            AppTheme.brandAccent.withValues(alpha: 0.2),
                           ],
                   ),
                 ),

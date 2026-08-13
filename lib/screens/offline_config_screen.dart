@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../providers/auth_provider.dart';
 import '../services/api_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/glass_card.dart';
+import 'login_screen.dart';
 
 class OfflineConfigScreen extends StatefulWidget {
   const OfflineConfigScreen({super.key});
@@ -96,6 +99,22 @@ class _OfflineConfigScreenState extends State<OfflineConfigScreen> {
               onPressed: _saveConfig,
               tooltip: 'Save Configuration',
             ),
+            IconButton(
+              icon: const Icon(Icons.logout_rounded, color: AppTheme.brandDanger),
+              onPressed: () async {
+                final authProvider = Provider.of<AuthProvider>(context, listen: false);
+                await authProvider.logout();
+                if (context.mounted) {
+                  Navigator.pushAndRemoveUntil(
+                    context,
+                    MaterialPageRoute(builder: (_) => const LoginScreen()),
+                    (route) => false,
+                  );
+                }
+              },
+              tooltip: 'Logout to Login Screen',
+            ),
+            const SizedBox(width: 6),
           ],
         ),
         body: _isLoading

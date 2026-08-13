@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/note.dart';
+import 'database_helper.dart';
 
 class ApiService {
   static const String keyApiBaseUrl = 'api_base_url';
@@ -8,6 +10,8 @@ class ApiService {
   static const String keyRefreshToken = 'api_refresh_token';
 
   static List<String> get candidateUrls => [
+        'http://rravi.ddns.net:4000',
+        'http://rravi.ddns.net:4001',
         'http://10.0.2.2:8001',
         'http://localhost:8001',
         'http://127.0.0.1:8001',
@@ -19,7 +23,7 @@ class ApiService {
     if (saved != null && saved.isNotEmpty) {
       return saved;
     }
-    return 'http://10.0.2.2:8001';
+    return 'http://rravi.ddns.net:4000';
   }
 
   static Future<void> setBaseUrl(String url) async {
@@ -133,16 +137,15 @@ class ApiService {
   static Future<List<dynamic>?> fetchNotesApi() async {
     final baseUrl = await getBaseUrl();
     final token = await getToken();
-    if (token == null) return null;
 
     final cleanUrl = baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl;
     try {
+      final headers = {'Content-Type': 'application/json'};
+      if (token != null) headers['Authorization'] = 'Bearer $token';
+
       final response = await http.get(
         Uri.parse('$cleanUrl/api/notes/'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
+        headers: headers,
       ).timeout(const Duration(seconds: 5));
 
       if (response.statusCode == 200) {
@@ -152,6 +155,85 @@ class ApiService {
       }
     } catch (_) {}
     return null;
+  }
+
+  // Create Note API
+  static Future<bool> createNoteApi(Note note) async {
+    final baseUrl = await getBaseUrl();
+    final token = await getToken();
+    final cleanUrl = baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl;
+
+    try {
+      final headers = {'Content-Type': 'application/json'};
+      if (token != null) headers['Authorization'] = 'Bearer $token';
+
+      final response = await http.post(
+        Uri.parse('$cleanUrl/api/notes/'),
+        headers: headers,
+        body: jsonEncode(note.toJsonApi()),
+      ).timeout(const Duration(seconds: 5));
+
+      return response.statusCode == 200 || response.statusCode == 201;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // Update Note API
+  static Future<bool> updateNoteApi(Note note) async {
+    if (note.id == null) return false;
+    final baseUrl = await getBaseUrl();
+    final token = await getToken();
+    final cleanUrl = baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl;
+
+    try {
+      final headers = {'Content-Type': 'application/json'};
+      if (token != null) headers['Authorization'] = 'Bearer $token';
+
+      final response = await http.put(
+        Uri.parse('$cleanUrl/api/notes/${note.id}/'),
+        headers: headers,
+        body: jsonEncode(note.toJsonApi()),
+      ).timeout(const Duration(seconds: 5));
+
+      return response.statusCode == 200 || response.statusCode == 201;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // Bi-Directional Auto Sync Engine
+  static Future<bool> syncNotesWithServer() async {
+    final isOnline = await testConnection(await getBaseUrl());
+    if (!isOnline) return false;
+
+    try {
+      // 1. Push local unsynced notes to API server
+      final unsynced = await DatabaseHelper.instance.getUnsyncedNotes();
+      for (var localNote in unsynced) {
+        final success = await createNoteApi(localNote);
+        if (success && localNote.id != null) {
+          await DatabaseHelper.instance.markAsSynced(localNote.id!);
+        }
+      }
+
+      // 2. Fetch remote notes from API server and update local SQLite
+      final remoteList = await fetchNotesApi();
+      if (remoteList != null) {
+        final List<Note> parsedRemote = [];
+        for (var item in remoteList) {
+          if (item is Map<String, dynamic>) {
+            parsedRemote.add(Note.fromMap(item));
+          }
+        }
+        if (parsedRemote.isNotEmpty) {
+          await DatabaseHelper.instance.upsertRemoteNotes(parsedRemote);
+        }
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   // Send note by Email API

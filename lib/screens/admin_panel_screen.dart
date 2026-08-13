@@ -7,6 +7,7 @@ import '../widgets/stat_card.dart';
 import '../widgets/app_drawer.dart';
 import '../services/api_service.dart';
 import 'notes_list_screen.dart';
+import 'login_screen.dart';
 
 class AdminPanelScreen extends StatefulWidget {
   const AdminPanelScreen({super.key});
@@ -124,8 +125,45 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
             ? AppTheme.darkAppBgGradient
             : AppTheme.lightAppBgGradient,
       ),
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
+      child: Stack(
+        children: [
+          // Glowing Ambient Glass Lighting Orbs
+          Positioned(
+            top: -50,
+            right: -50,
+            child: Container(
+              width: 260,
+              height: 260,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: RadialGradient(
+                  colors: [
+                    AppTheme.brandSecondary.withValues(alpha: isDark ? 0.4 : 0.25),
+                    Colors.transparent,
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            bottom: -50,
+            left: -50,
+            child: Container(
+              width: 240,
+              height: 240,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: RadialGradient(
+                  colors: [
+                    AppTheme.brandPrimary.withValues(alpha: isDark ? 0.35 : 0.2),
+                    Colors.transparent,
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Scaffold(
+            backgroundColor: Colors.transparent,
         drawer: const AppDrawer(),
         appBar: AppBar(
           title: const Text('Admin Panel'),
@@ -145,6 +183,22 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
               onPressed: _checkSystemStatus,
               tooltip: 'Refresh Status',
             ),
+            IconButton(
+              icon: const Icon(Icons.logout_rounded, color: AppTheme.brandDanger),
+              onPressed: () async {
+                final authProvider = Provider.of<AuthProvider>(context, listen: false);
+                await authProvider.logout();
+                if (context.mounted) {
+                  Navigator.pushAndRemoveUntil(
+                    context,
+                    MaterialPageRoute(builder: (_) => const LoginScreen()),
+                    (route) => false,
+                  );
+                }
+              },
+              tooltip: 'Logout to Login Screen',
+            ),
+            const SizedBox(width: 6),
           ],
         ),
         body: _isLoading
@@ -407,6 +461,8 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                 ),
               ),
       ),
-    );
+    ],
+  ),
+);
   }
 }

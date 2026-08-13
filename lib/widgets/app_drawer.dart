@@ -8,6 +8,8 @@ import '../screens/settings_screen.dart';
 import '../screens/diagnostics_screen.dart';
 import '../screens/admin_panel_screen.dart';
 import '../screens/offline_config_screen.dart';
+import '../screens/notes_list_screen.dart';
+import '../screens/login_screen.dart';
 import '../services/export_service.dart';
 
 class AppDrawer extends StatelessWidget {
@@ -38,9 +40,16 @@ class AppDrawer extends StatelessWidget {
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             ),
             onPressed: () async {
-              Navigator.of(ctx).pop(); // close dialog
+              Navigator.of(ctx).pop();
               final authProvider = Provider.of<AuthProvider>(context, listen: false);
               await authProvider.logout();
+              if (context.mounted) {
+                Navigator.pushAndRemoveUntil(
+                  context,
+                  MaterialPageRoute(builder: (_) => const LoginScreen()),
+                  (route) => false,
+                );
+              }
             },
             child: const Text('Logout'),
           ),
@@ -124,7 +133,11 @@ class AppDrawer extends StatelessWidget {
                           isSelected: noteProvider.currentViewMode == NoteViewMode.workspace,
                           onTap: () {
                             noteProvider.setViewMode(NoteViewMode.workspace);
-                            Navigator.pop(context);
+                            Navigator.pushAndRemoveUntil(
+                              context,
+                              MaterialPageRoute(builder: (_) => const NotesListScreen()),
+                              (route) => false,
+                            );
                           },
                         ),
                         _buildNavItem(
@@ -135,7 +148,11 @@ class AppDrawer extends StatelessWidget {
                           isSelected: noteProvider.currentViewMode == NoteViewMode.pinned,
                           onTap: () {
                             noteProvider.setViewMode(NoteViewMode.pinned);
-                            Navigator.pop(context);
+                            Navigator.pushAndRemoveUntil(
+                              context,
+                              MaterialPageRoute(builder: (_) => const NotesListScreen()),
+                              (route) => false,
+                            );
                           },
                         ),
                         _buildNavItem(
@@ -146,7 +163,11 @@ class AppDrawer extends StatelessWidget {
                           isSelected: noteProvider.currentViewMode == NoteViewMode.archived,
                           onTap: () {
                             noteProvider.setViewMode(NoteViewMode.archived);
-                            Navigator.pop(context);
+                            Navigator.pushAndRemoveUntil(
+                              context,
+                              MaterialPageRoute(builder: (_) => const NotesListScreen()),
+                              (route) => false,
+                            );
                           },
                         ),
                         _buildNavItem(
@@ -157,7 +178,11 @@ class AppDrawer extends StatelessWidget {
                           isSelected: noteProvider.currentViewMode == NoteViewMode.trash,
                           onTap: () {
                             noteProvider.setViewMode(NoteViewMode.trash);
-                            Navigator.pop(context);
+                            Navigator.pushAndRemoveUntil(
+                              context,
+                              MaterialPageRoute(builder: (_) => const NotesListScreen()),
+                              (route) => false,
+                            );
                           },
                         ),
 
