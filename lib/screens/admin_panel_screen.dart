@@ -164,10 +164,16 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
           ),
           Scaffold(
             backgroundColor: Colors.transparent,
-        drawer: const AppDrawer(),
-        appBar: AppBar(
-          title: const Text('Admin Panel'),
-          actions: [
+            drawer: const AppDrawer(),
+            appBar: AppBar(
+              title: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Admin Panel'),
+                  Text(_apiBaseUrl, style: const TextStyle(fontSize: 10, color: Colors.grey)),
+                ],
+              ),
+              actions: [
             TextButton.icon(
               onPressed: () {
                 Navigator.pushReplacement(

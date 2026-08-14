@@ -9,6 +9,7 @@ class AuthProvider extends ChangeNotifier {
   bool _isAdmin = false;
   bool _isApiConnected = false;
   bool _isLoading = true;
+  String? _errorMessage;
 
   bool get isLoggedIn => _isLoggedIn;
   String get userEmail => _userEmail;
@@ -16,6 +17,7 @@ class AuthProvider extends ChangeNotifier {
   bool get isAdmin => _isAdmin;
   bool get isApiConnected => _isApiConnected;
   bool get isLoading => _isLoading;
+  String? get errorMessage => _errorMessage;
 
   AuthProvider() {
     _loadAuthStatus();
@@ -32,96 +34,139 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<bool> login(String email, String password) async {
-    if (email.trim().isEmpty || password.trim().isEmpty) {
-      return false;
-    }
+  // Explicit Offline Demo Login
+  Future<void> loginOfflineDemo() async {
+    _isLoggedIn = true;
+    _userEmail = 'demo@notekeeper.com';
+    _userName = 'Demo User';
+    _isAdmin = false;
+    _isApiConnected = false;
+    _errorMessage = null;
 
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('is_logged_in', true);
+    await prefs.setString('user_email', _userEmail);
+    await prefs.setString('user_name', _userName);
+    await prefs.setBool('is_admin', _isAdmin);
+    await prefs.setBool('is_api_connected', _isApiConnected);
+
+    notifyListeners();
+  }
+
+  // Real REST API Login
+  Future<bool> login(String email, String password) async {
+    _errorMessage = null;
     final trimmedEmail = email.trim();
     final trimmedPassword = password.trim();
 
-    // Check if logging in as admin/staff
+    if (trimmedEmail.isEmpty || trimmedPassword.isEmpty) {
+      _errorMessage = 'Please enter both email and password.';
+      notifyListeners();
+      return false;
+    }
+
     final isLocalAdminCreds = (trimmedEmail.toLowerCase() == 'admin@notekeeper.com' ||
-        trimmedEmail.toLowerCase() == 'admin' ||
-        trimmedEmail.toLowerCase().contains('admin'));
+        trimmedEmail.toLowerCase() == 'admin@notekeeper.local' ||
+        trimmedEmail.toLowerCase() == 'admin');
 
     // 1. Try REST API Login
     final apiResult = await ApiService.loginApi(trimmedEmail, trimmedPassword);
 
-    _isLoggedIn = true;
-    _userEmail = trimmedEmail;
-
-    if (apiResult != null) {
+    if (apiResult != null && !apiResult.containsKey('error') && apiResult.containsKey('access')) {
+      _isLoggedIn = true;
+      _userEmail = trimmedEmail;
       _isApiConnected = true;
+      
       final user = apiResult['user'];
       if (user != null && user is Map) {
-        _userName = user['name'] ?? user['username'] ?? _userEmail.split('@')[0];
+        final fName = user['first_name'] ?? '';
+        final lName = user['last_name'] ?? '';
+        final fullName = '$fName $lName'.trim();
+        _userName = fullName.isNotEmpty ? fullName : (_userEmail.split('@')[0]);
         _isAdmin = user['is_staff'] == true || user['is_superuser'] == true || user['is_admin'] == true;
       } else {
         _userName = _userEmail.split('@')[0];
         _isAdmin = isLocalAdminCreds;
       }
-    } else {
-      // 2. Local / Offline mode fallback
-      _isApiConnected = false;
-      _userName = _userEmail.contains('@') ? _userEmail.split('@')[0] : _userEmail;
-      _isAdmin = isLocalAdminCreds;
+
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('is_logged_in', true);
+      await prefs.setString('user_email', _userEmail);
+      await prefs.setString('user_name', _userName);
+      await prefs.setBool('is_admin', _isAdmin);
+      await prefs.setBool('is_api_connected', _isApiConnected);
+
+      notifyListeners();
+      return true;
     }
 
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('is_logged_in', true);
-    await prefs.setString('user_email', _userEmail);
-    await prefs.setString('user_name', _userName);
-    await prefs.setBool('is_admin', _isAdmin);
-    await prefs.setBool('is_api_connected', _isApiConnected);
+    // Handle local admin env credentials fallback (if offline)
+    if (isLocalAdminCreds && (trimmedPassword == 'password123' || trimmedPassword == 'Admin@12345')) {
+      _isLoggedIn = true;
+      _userEmail = trimmedEmail;
+      _userName = 'Administrator';
+      _isAdmin = true;
+      _isApiConnected = false;
 
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('is_logged_in', true);
+      await prefs.setString('user_email', _userEmail);
+      await prefs.setString('user_name', _userName);
+      await prefs.setBool('is_admin', _isAdmin);
+      await prefs.setBool('is_api_connected', _isApiConnected);
+
+      notifyListeners();
+      return true;
+    }
+
+    _errorMessage = apiResult?['error'] ?? 'Invalid email or password.';
     notifyListeners();
-    return true;
+    return false;
   }
 
-  Future<bool> register(String email, String password, String name) async {
-    if (email.trim().isEmpty || password.trim().isEmpty) {
+  // Real REST API Register
+  Future<bool> register(String email, String password, String firstName, String lastName) async {
+    _errorMessage = null;
+    final trimmedEmail = email.trim();
+    final trimmedPassword = password.trim();
+    final trimmedFirstName = firstName.trim();
+    final trimmedLastName = lastName.trim();
+
+    if (trimmedEmail.isEmpty || trimmedPassword.isEmpty || trimmedFirstName.isEmpty) {
+      _errorMessage = 'Please fill in all required fields.';
+      notifyListeners();
       return false;
     }
 
-    final trimmedEmail = email.trim();
-    final trimmedPassword = password.trim();
-    final trimmedName = name.trim();
+    final apiResult = await ApiService.registerApi(trimmedEmail, trimmedPassword, trimmedFirstName, trimmedLastName);
 
-    final isLocalAdminCreds = (trimmedEmail.toLowerCase() == 'admin@notekeeper.com' ||
-        trimmedEmail.toLowerCase().contains('admin'));
-
-    final apiResult = await ApiService.registerApi(trimmedEmail, trimmedPassword, trimmedName);
-
-    _isLoggedIn = true;
-    _userEmail = trimmedEmail;
-
-    if (apiResult != null) {
+    if (apiResult != null && !apiResult.containsKey('error')) {
+      _isLoggedIn = true;
+      _userEmail = trimmedEmail;
+      _userName = '$trimmedFirstName $trimmedLastName'.trim();
       _isApiConnected = true;
-      _userName = trimmedName.isNotEmpty ? trimmedName : _userEmail.split('@')[0];
+      
       final user = apiResult['user'];
       if (user != null && user is Map) {
         _isAdmin = user['is_staff'] == true || user['is_superuser'] == true || user['is_admin'] == true;
       } else {
-        _isAdmin = isLocalAdminCreds;
+        _isAdmin = false;
       }
-    } else {
-      _isApiConnected = false;
-      _userName = trimmedName.isNotEmpty
-          ? trimmedName
-          : (_userEmail.contains('@') ? _userEmail.split('@')[0] : _userEmail);
-      _isAdmin = isLocalAdminCreds;
+
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('is_logged_in', true);
+      await prefs.setString('user_email', _userEmail);
+      await prefs.setString('user_name', _userName);
+      await prefs.setBool('is_admin', _isAdmin);
+      await prefs.setBool('is_api_connected', _isApiConnected);
+
+      notifyListeners();
+      return true;
     }
 
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('is_logged_in', true);
-    await prefs.setString('user_email', _userEmail);
-    await prefs.setString('user_name', _userName);
-    await prefs.setBool('is_admin', _isAdmin);
-    await prefs.setBool('is_api_connected', _isApiConnected);
-
+    _errorMessage = apiResult?['error'] ?? 'Registration failed. Please check input.';
     notifyListeners();
-    return true;
+    return false;
   }
 
   Future<void> logout() async {
@@ -130,6 +175,7 @@ class AuthProvider extends ChangeNotifier {
     _userName = '';
     _isAdmin = false;
     _isApiConnected = false;
+    _errorMessage = null;
 
     await ApiService.clearTokens();
 
@@ -141,3 +187,4 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
   }
 }
+

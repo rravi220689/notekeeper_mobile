@@ -15,9 +15,10 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _emailController = TextEditingController(text: 'demo@notekeeper.com');
-  final _passwordController = TextEditingController(text: 'password123');
-  final _nameController = TextEditingController();
+  final _emailController = TextEditingController(text: 'admin@notekeeper.local');
+  final _passwordController = TextEditingController(text: 'Admin@12345');
+  final _firstNameController = TextEditingController();
+  final _lastNameController = TextEditingController();
 
   bool _isSignUp = false;
   bool _obscurePassword = true;
@@ -27,7 +28,8 @@ class _LoginScreenState extends State<LoginScreen> {
   void dispose() {
     _emailController.dispose();
     _passwordController.dispose();
-    _nameController.dispose();
+    _firstNameController.dispose();
+    _lastNameController.dispose();
     super.dispose();
   }
 
@@ -43,7 +45,8 @@ class _LoginScreenState extends State<LoginScreen> {
       success = await authProvider.register(
         _emailController.text,
         _passwordController.text,
-        _nameController.text,
+        _firstNameController.text,
+        _lastNameController.text,
       );
     } else {
       success = await authProvider.login(
@@ -56,9 +59,10 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _isSubmitting = false);
 
     if (!success) {
+      final err = authProvider.errorMessage ?? 'Authentication failed. Please check credentials.';
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Authentication failed. Please check credentials.'),
+        SnackBar(
+          content: Text(err),
           backgroundColor: AppTheme.brandDanger,
         ),
       );
@@ -68,10 +72,57 @@ class _LoginScreenState extends State<LoginScreen> {
   void _quickDemoLogin() async {
     setState(() => _isSubmitting = true);
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    await authProvider.login('demo@notekeeper.com', 'password123');
+    await authProvider.loginOfflineDemo();
     if (mounted) {
       setState(() => _isSubmitting = false);
     }
+  }
+
+  void _showForgotPasswordDialog() {
+    final resetEmailController = TextEditingController(text: _emailController.text);
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Reset Password'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Enter your email address to receive password reset instructions.'),
+            const SizedBox(height: 12),
+            TextField(
+              controller: resetEmailController,
+              decoration: const InputDecoration(labelText: 'Email Address'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              final email = resetEmailController.text.trim();
+              if (email.isNotEmpty) {
+                Navigator.pop(ctx);
+                final sent = await ApiService.forgotPasswordApi(email);
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(sent
+                          ? 'Password reset email sent if account exists.'
+                          : 'If that email exists, password reset details were sent.'),
+                      backgroundColor: AppTheme.brandPrimary,
+                    ),
+                  );
+                }
+              }
+            },
+            child: const Text('Send Reset Link'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -207,15 +258,30 @@ class _LoginScreenState extends State<LoginScreen> {
                                     crossAxisAlignment: CrossAxisAlignment.stretch,
                                     children: [
                                       if (_isSignUp) ...[
-                                        TextFormField(
-                                          controller: _nameController,
-                                          decoration: const InputDecoration(
-                                            labelText: 'Full Name',
-                                            prefixIcon: Icon(Icons.person_outline),
-                                          ),
-                                          validator: (val) => val == null || val.trim().isEmpty
-                                              ? 'Please enter your name'
-                                              : null,
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: TextFormField(
+                                                controller: _firstNameController,
+                                                decoration: const InputDecoration(
+                                                  labelText: 'First Name',
+                                                  prefixIcon: Icon(Icons.person_outline),
+                                                ),
+                                                validator: (val) => val == null || val.trim().isEmpty
+                                                    ? 'Required'
+                                                    : null,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 12),
+                                            Expanded(
+                                              child: TextFormField(
+                                                controller: _lastNameController,
+                                                decoration: const InputDecoration(
+                                                  labelText: 'Last Name',
+                                                ),
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                         const SizedBox(height: 16),
                                       ],
@@ -254,7 +320,23 @@ class _LoginScreenState extends State<LoginScreen> {
                                             ? 'Password must be at least 4 chars'
                                             : null,
                                       ),
-                                      const SizedBox(height: 24),
+                                      if (!_isSignUp) ...[
+                                        Align(
+                                          alignment: Alignment.centerRight,
+                                          child: TextButton(
+                                            onPressed: _showForgotPasswordDialog,
+                                            child: Text(
+                                              'Forgot Password?',
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: isDark ? AppTheme.brandAccent : AppTheme.brandPrimary,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ] else ...[
+                                        const SizedBox(height: 24),
+                                      ],
 
                                       // Main Submit Button
                                       ElevatedButton(

@@ -24,7 +24,7 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
   void _runDiagnostics() async {
     try {
       final db = await DatabaseHelper.instance.database;
-      final ok = db.isOpen;
+      final ok = db?.isOpen ?? true;
       final notes = await DatabaseHelper.instance.getNotes();
       setState(() {
         _dbOk = ok;

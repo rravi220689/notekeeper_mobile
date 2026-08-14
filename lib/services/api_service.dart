@@ -36,6 +36,11 @@ class ApiService {
     return prefs.getString(keyAccessToken);
   }
 
+  static Future<String?> getRefreshToken() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(keyRefreshToken);
+  }
+
   static Future<void> setTokens(String access, String? refresh) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(keyAccessToken, access);
@@ -76,6 +81,33 @@ class ApiService {
     }
   }
 
+  // Refresh Token
+  static Future<bool> refreshAccessToken() async {
+    final baseUrl = await getBaseUrl();
+    final refresh = await getRefreshToken();
+    if (refresh == null) return false;
+
+    final cleanUrl = baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl;
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$cleanUrl/api/auth/refresh/'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'refresh': refresh}),
+          )
+          .timeout(const Duration(seconds: 5));
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        if (data is Map && data.containsKey('access')) {
+          await setTokens(data['access'], refresh);
+          return true;
+        }
+      }
+    } catch (_) {}
+    return false;
+  }
+
   // Auth: Login via REST API
   static Future<Map<String, dynamic>?> loginApi(String email, String password) async {
     final baseUrl = (await discoverOnlineBaseUrl()) ?? (await getBaseUrl());
@@ -90,22 +122,24 @@ class ApiService {
           )
           .timeout(const Duration(seconds: 5));
 
+      final data = jsonDecode(response.body);
       if (response.statusCode == 200 || response.statusCode == 201) {
-        final data = jsonDecode(response.body);
         if (data is Map<String, dynamic> && data.containsKey('access')) {
           await setTokens(data['access'], data['refresh']);
           return data;
         }
+      } else if (data is Map<String, dynamic>) {
+        return {'error': data['detail'] ?? data['error'] ?? 'Invalid credentials.'};
       }
     } catch (_) {
-      // Offline fallback indicator
+      return {'error': 'Cannot connect to server.'};
     }
     return null;
   }
 
   // Auth: Register via REST API
   static Future<Map<String, dynamic>?> registerApi(
-      String email, String password, String name) async {
+      String email, String password, String firstName, String lastName) async {
     final baseUrl = (await discoverOnlineBaseUrl()) ?? (await getBaseUrl());
     final cleanUrl = baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl;
 
@@ -114,92 +148,138 @@ class ApiService {
           .post(
             Uri.parse('$cleanUrl/api/auth/register/'),
             headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({'email': email, 'password': password, 'name': name}),
+            body: jsonEncode({
+              'first_name': firstName,
+              'last_name': lastName,
+              'email': email,
+              'password': password,
+              'confirm_password': password,
+            }),
           )
           .timeout(const Duration(seconds: 5));
 
+      final data = jsonDecode(response.body);
       if (response.statusCode == 200 || response.statusCode == 201) {
-        final data = jsonDecode(response.body);
         if (data is Map<String, dynamic>) {
           if (data.containsKey('access')) {
             await setTokens(data['access'], data['refresh']);
           }
           return data;
         }
+      } else if (data is Map<String, dynamic>) {
+        final err = data['email'] ?? data['error'] ?? 'Registration failed.';
+        return {'error': err is List ? err[0] : err.toString()};
       }
     } catch (_) {
-      // Offline fallback
+      return {'error': 'Cannot connect to server.'};
     }
     return null;
   }
 
+  // Auth: Forgot Password API
+  static Future<bool> forgotPasswordApi(String email) async {
+    final baseUrl = await getBaseUrl();
+    final cleanUrl = baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl;
+
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$cleanUrl/api/auth/forgot-password/'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'email': email}),
+          )
+          .timeout(const Duration(seconds: 5));
+      return response.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // Helper for authorized API GET/POST/PUT/DELETE
+  static Future<http.Response?> _authedRequest(
+      String method, String endpointPath, {Map<String, dynamic>? body}) async {
+    final baseUrl = await getBaseUrl();
+    var token = await getToken();
+    final cleanUrl = baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl;
+    final url = Uri.parse('$cleanUrl$endpointPath');
+
+    Map<String, String> headers = {'Content-Type': 'application/json'};
+    if (token != null) headers['Authorization'] = 'Bearer $token';
+
+    try {
+      http.Response response;
+      if (method == 'POST') {
+        response = await http.post(url, headers: headers, body: body != null ? jsonEncode(body) : null).timeout(const Duration(seconds: 5));
+      } else if (method == 'PUT' || method == 'PATCH') {
+        response = await http.put(url, headers: headers, body: body != null ? jsonEncode(body) : null).timeout(const Duration(seconds: 5));
+      } else if (method == 'DELETE') {
+        response = await http.delete(url, headers: headers).timeout(const Duration(seconds: 5));
+      } else {
+        response = await http.get(url, headers: headers).timeout(const Duration(seconds: 5));
+      }
+
+      if (response.statusCode == 401) {
+        final refreshed = await refreshAccessToken();
+        if (refreshed) {
+          token = await getToken();
+          headers['Authorization'] = 'Bearer $token';
+          if (method == 'POST') {
+            return await http.post(url, headers: headers, body: body != null ? jsonEncode(body) : null).timeout(const Duration(seconds: 5));
+          } else if (method == 'PUT' || method == 'PATCH') {
+            return await http.put(url, headers: headers, body: body != null ? jsonEncode(body) : null).timeout(const Duration(seconds: 5));
+          } else if (method == 'DELETE') {
+            return await http.delete(url, headers: headers).timeout(const Duration(seconds: 5));
+          } else {
+            return await http.get(url, headers: headers).timeout(const Duration(seconds: 5));
+          }
+        }
+      }
+      return response;
+    } catch (_) {
+      return null;
+    }
+  }
+
   // Notes API: Fetch notes list
   static Future<List<dynamic>?> fetchNotesApi() async {
-    final baseUrl = await getBaseUrl();
-    final token = await getToken();
-
-    final cleanUrl = baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl;
-    try {
-      final headers = {'Content-Type': 'application/json'};
-      if (token != null) headers['Authorization'] = 'Bearer $token';
-
-      final response = await http.get(
-        Uri.parse('$cleanUrl/api/notes/'),
-        headers: headers,
-      ).timeout(const Duration(seconds: 5));
-
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        if (data is List) return data;
-        if (data is Map && data.containsKey('results')) return data['results'];
-      }
-    } catch (_) {}
+    final resp = await _authedRequest('GET', '/api/notes/');
+    if (resp != null && resp.statusCode == 200) {
+      final data = jsonDecode(resp.body);
+      if (data is List) return data;
+      if (data is Map && data.containsKey('results')) return data['results'];
+    }
     return null;
   }
 
   // Create Note API
   static Future<bool> createNoteApi(Note note) async {
-    final baseUrl = await getBaseUrl();
-    final token = await getToken();
-    final cleanUrl = baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl;
-
-    try {
-      final headers = {'Content-Type': 'application/json'};
-      if (token != null) headers['Authorization'] = 'Bearer $token';
-
-      final response = await http.post(
-        Uri.parse('$cleanUrl/api/notes/'),
-        headers: headers,
-        body: jsonEncode(note.toJsonApi()),
-      ).timeout(const Duration(seconds: 5));
-
-      return response.statusCode == 200 || response.statusCode == 201;
-    } catch (_) {
-      return false;
-    }
+    final resp = await _authedRequest('POST', '/api/notes/', body: note.toJsonApi());
+    return resp != null && (resp.statusCode == 200 || resp.statusCode == 201);
   }
 
   // Update Note API
   static Future<bool> updateNoteApi(Note note) async {
     if (note.id == null) return false;
-    final baseUrl = await getBaseUrl();
-    final token = await getToken();
-    final cleanUrl = baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl;
+    final resp = await _authedRequest('PUT', '/api/notes/${note.id}/', body: note.toJsonApi());
+    return resp != null && (resp.statusCode == 200 || resp.statusCode == 201);
+  }
 
-    try {
-      final headers = {'Content-Type': 'application/json'};
-      if (token != null) headers['Authorization'] = 'Bearer $token';
+  // Toggle Pin API
+  static Future<bool> togglePinApi(int noteId) async {
+    final resp = await _authedRequest('POST', '/api/notes/$noteId/toggle-pin/');
+    return resp != null && (resp.statusCode == 200 || resp.statusCode == 201);
+  }
 
-      final response = await http.put(
-        Uri.parse('$cleanUrl/api/notes/${note.id}/'),
-        headers: headers,
-        body: jsonEncode(note.toJsonApi()),
-      ).timeout(const Duration(seconds: 5));
+  // Toggle Archive API
+  static Future<bool> toggleArchiveApi(int noteId) async {
+    final resp = await _authedRequest('POST', '/api/notes/$noteId/toggle-archive/');
+    return resp != null && (resp.statusCode == 200 || resp.statusCode == 201);
+  }
 
-      return response.statusCode == 200 || response.statusCode == 201;
-    } catch (_) {
-      return false;
-    }
+  // Delete Note API
+  static Future<bool> deleteNoteApi(int noteId) async {
+    final resp = await _authedRequest('DELETE', '/api/notes/$noteId/');
+    return resp != null && (resp.statusCode == 200 || resp.statusCode == 204);
   }
 
   // Bi-Directional Auto Sync Engine
@@ -211,7 +291,15 @@ class ApiService {
       // 1. Push local unsynced notes to API server
       final unsynced = await DatabaseHelper.instance.getUnsyncedNotes();
       for (var localNote in unsynced) {
-        final success = await createNoteApi(localNote);
+        bool success = false;
+        if (localNote.id != null) {
+          success = await updateNoteApi(localNote);
+          if (!success) {
+            success = await createNoteApi(localNote);
+          }
+        } else {
+          success = await createNoteApi(localNote);
+        }
         if (success && localNote.id != null) {
           await DatabaseHelper.instance.markAsSynced(localNote.id!);
         }
@@ -238,25 +326,8 @@ class ApiService {
 
   // Send note by Email API
   static Future<bool> sendNoteEmailApi(int noteId, String email) async {
-    final baseUrl = await getBaseUrl();
-    final token = await getToken();
-    final cleanUrl = baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl;
-
-    try {
-      final headers = {'Content-Type': 'application/json'};
-      if (token != null) headers['Authorization'] = 'Bearer $token';
-
-      final response = await http
-          .post(
-            Uri.parse('$cleanUrl/api/notes/$noteId/send-mail/'),
-            headers: headers,
-            body: jsonEncode({'email': email}),
-          )
-          .timeout(const Duration(seconds: 5));
-
-      return response.statusCode == 200 || response.statusCode == 201;
-    } catch (_) {
-      return false;
-    }
+    final resp = await _authedRequest('POST', '/api/notes/$noteId/send-mail/', body: {'email': email});
+    return resp != null && (resp.statusCode == 200 || resp.statusCode == 201);
   }
 }
+

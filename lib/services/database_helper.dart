@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart';
 import '../models/note.dart';
@@ -5,13 +6,54 @@ import '../models/note.dart';
 class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._init();
   static Database? _database;
+  final List<Note> _webInMemoryNotes = [];
 
-  DatabaseHelper._init();
+  DatabaseHelper._init() {
+    if (kIsWeb) {
+      _initWebSamples();
+    }
+  }
 
-  Future<Database> get database async {
+  void _initWebSamples() {
+    if (_webInMemoryNotes.isEmpty) {
+      _webInMemoryNotes.addAll([
+        Note(
+          id: 1,
+          title: '🚀 Welcome to NoteKeeper Mobile',
+          content: 'This mobile app is synchronized in styling, functionality, and features with **NoteKeeper Web**. You can create, edit, pin, archive, search, and manage notes seamlessly!',
+          isPinned: true,
+          category: 'General',
+          tags: ['Welcome', 'Mobile'],
+        ),
+        Note(
+          id: 2,
+          title: '📌 Glassmorphism & Dark Mode',
+          content: 'Toggle theme anytime using the top bar theme icon. NoteKeeper features smooth glass cards, brand gradient backgrounds, and responsive stat counters.',
+          isPinned: true,
+          category: 'Design',
+          tags: ['Theme', 'UI'],
+        ),
+        Note(
+          id: 3,
+          title: '💡 Quick Tips & Features',
+          content: '- **Search**: Use top search bar to filter instantly.\n- **Archive**: Hide completed notes from main workspace.\n- **Trash**: Soft delete notes and restore whenever needed.\n- **Backend Sync**: Automatically syncs with http://rravi.ddns.net:4000 when online.',
+          isPinned: false,
+          category: 'Features',
+          tags: ['Tips', 'Guide'],
+        ),
+      ]);
+    }
+  }
+
+  Future<Database?> get database async {
+    if (kIsWeb) return null;
     if (_database != null) return _database!;
-    _database = await _initDB('notekeeper.db');
-    return _database!;
+    try {
+      _database = await _initDB('notekeeper.db');
+      return _database!;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<Database> _initDB(String filePath) async {
@@ -80,7 +122,18 @@ class DatabaseHelper {
   }
 
   Future<int> insertNote(Note note) async {
-    final db = await instance.database;
+    if (kIsWeb) {
+      final newId = _webInMemoryNotes.isEmpty ? 1 : ((_webInMemoryNotes.map((n) => n.id ?? 0).reduce((a, b) => a > b ? a : b)) + 1);
+      final newNote = note.copyWith(id: newId);
+      _webInMemoryNotes.add(newNote);
+      return newId;
+    }
+    final db = await database;
+    if (db == null) {
+      final newId = _webInMemoryNotes.isEmpty ? 1 : ((_webInMemoryNotes.map((n) => n.id ?? 0).reduce((a, b) => a > b ? a : b)) + 1);
+      _webInMemoryNotes.add(note.copyWith(id: newId));
+      return newId;
+    }
     return await db.insert('notes', note.toMap());
   }
 
@@ -91,11 +144,17 @@ class DatabaseHelper {
     bool? isDeleted,
     String? category,
   }) async {
-    final db = await instance.database;
+    if (kIsWeb) {
+      return _filterWebNotes(query: query, isPinned: isPinned, isArchived: isArchived, isDeleted: isDeleted, category: category);
+    }
+    final db = await database;
+    if (db == null) {
+      return _filterWebNotes(query: query, isPinned: isPinned, isArchived: isArchived, isDeleted: isDeleted, category: category);
+    }
+
     List<String> whereClauses = [];
     List<dynamic> whereArgs = [];
 
-    // Filter deleted notes (trash vs active workspace)
     if (isDeleted != null) {
       whereClauses.add('is_deleted = ?');
       whereArgs.add(isDeleted ? 1 : 0);
@@ -136,8 +195,45 @@ class DatabaseHelper {
     return result.map((json) => Note.fromMap(json)).toList();
   }
 
+  List<Note> _filterWebNotes({
+    String? query,
+    bool? isPinned,
+    bool? isArchived,
+    bool? isDeleted,
+    String? category,
+  }) {
+    final targetDeleted = isDeleted ?? false;
+    var filtered = _webInMemoryNotes.where((n) {
+      if (n.isDeleted != targetDeleted) return false;
+      if (isArchived != null && n.isArchived != isArchived) return false;
+      if (isPinned != null && n.isPinned != isPinned) return false;
+      if (category != null && category.isNotEmpty && category != 'All' && n.category != category) return false;
+      if (query != null && query.trim().isNotEmpty) {
+        final q = query.trim().toLowerCase();
+        final inTitle = n.title.toLowerCase().contains(q);
+        final inContent = n.content.toLowerCase().contains(q);
+        final inTags = n.tags.any((t) => t.toLowerCase().contains(q));
+        if (!inTitle && !inContent && !inTags) return false;
+      }
+      return true;
+    }).toList();
+
+    filtered.sort((a, b) {
+      if (a.isPinned && !b.isPinned) return -1;
+      if (!a.isPinned && b.isPinned) return 1;
+      return b.updatedAt.compareTo(a.updatedAt);
+    });
+
+    return filtered;
+  }
+
   Future<List<Note>> getUnsyncedNotes() async {
-    final db = await instance.database;
+    if (kIsWeb) {
+      return _webInMemoryNotes.where((n) => !n.isSynced && !n.isDeleted).toList();
+    }
+    final db = await database;
+    if (db == null) return _webInMemoryNotes.where((n) => !n.isSynced && !n.isDeleted).toList();
+
     final result = await db.query(
       'notes',
       where: 'is_synced = 0 AND is_deleted = 0',
@@ -146,7 +242,15 @@ class DatabaseHelper {
   }
 
   Future<void> markAsSynced(int id) async {
-    final db = await instance.database;
+    if (kIsWeb) {
+      final idx = _webInMemoryNotes.indexWhere((n) => n.id == id);
+      if (idx != -1) {
+        _webInMemoryNotes[idx] = _webInMemoryNotes[idx].copyWith(isSynced: true);
+      }
+      return;
+    }
+    final db = await database;
+    if (db == null) return;
     await db.update(
       'notes',
       {'is_synced': 1},
@@ -156,7 +260,20 @@ class DatabaseHelper {
   }
 
   Future<void> upsertRemoteNotes(List<Note> remoteNotes) async {
-    final db = await instance.database;
+    if (kIsWeb) {
+      for (var rNote in remoteNotes) {
+        final idx = _webInMemoryNotes.indexWhere((n) => n.id == rNote.id);
+        if (idx != -1) {
+          _webInMemoryNotes[idx] = rNote.copyWith(isSynced: true);
+        } else {
+          _webInMemoryNotes.add(rNote.copyWith(isSynced: true));
+        }
+      }
+      return;
+    }
+    final db = await database;
+    if (db == null) return;
+
     for (var rNote in remoteNotes) {
       final existing = await db.query(
         'notes',
@@ -180,7 +297,15 @@ class DatabaseHelper {
   }
 
   Future<Note?> getNoteById(int id) async {
-    final db = await instance.database;
+    if (kIsWeb) {
+      try {
+        return _webInMemoryNotes.firstWhere((n) => n.id == id);
+      } catch (_) {
+        return null;
+      }
+    }
+    final db = await database;
+    if (db == null) return null;
     final maps = await db.query(
       'notes',
       where: 'id = ?',
@@ -193,7 +318,16 @@ class DatabaseHelper {
   }
 
   Future<int> updateNote(Note note) async {
-    final db = await instance.database;
+    if (kIsWeb) {
+      final idx = _webInMemoryNotes.indexWhere((n) => n.id == note.id);
+      if (idx != -1) {
+        _webInMemoryNotes[idx] = note;
+        return 1;
+      }
+      return 0;
+    }
+    final db = await database;
+    if (db == null) return 0;
     return await db.update(
       'notes',
       note.toMap(),
@@ -203,7 +337,12 @@ class DatabaseHelper {
   }
 
   Future<int> deleteNotePermanent(int id) async {
-    final db = await instance.database;
+    if (kIsWeb) {
+      _webInMemoryNotes.removeWhere((n) => n.id == id);
+      return 1;
+    }
+    final db = await database;
+    if (db == null) return 0;
     return await db.delete(
       'notes',
       where: 'id = ?',
@@ -213,18 +352,37 @@ class DatabaseHelper {
 
   // Dashboard Statistics
   Future<Map<String, int>> getStats() async {
-    final db = await instance.database;
+    if (kIsWeb) {
+      final total = _webInMemoryNotes.where((n) => !n.isDeleted).length;
+      final pinned = _webInMemoryNotes.where((n) => !n.isDeleted && n.isPinned).length;
+      final archived = _webInMemoryNotes.where((n) => !n.isDeleted && n.isArchived).length;
+      final trash = _webInMemoryNotes.where((n) => n.isDeleted).length;
+      final todayStr = DateTime.now().toIso8601String().substring(0, 10);
+      final today = _webInMemoryNotes.where((n) => !n.isDeleted && n.updatedAt.toIso8601String().startsWith(todayStr)).length;
+      int assets = 0;
+      for (var n in _webInMemoryNotes.where((n) => !n.isDeleted)) {
+        assets += n.attachmentPaths.length;
+      }
+      return {
+        'total': total,
+        'pinned': pinned,
+        'archived': archived,
+        'trash': trash,
+        'today': today,
+        'assets': assets,
+      };
+    }
+    final db = await database;
+    if (db == null) return getStats();
 
     final totalResult = await db.rawQuery('SELECT COUNT(*) as cnt FROM notes WHERE is_deleted = 0');
     final pinnedResult = await db.rawQuery('SELECT COUNT(*) as cnt FROM notes WHERE is_deleted = 0 AND is_pinned = 1');
     final archivedResult = await db.rawQuery('SELECT COUNT(*) as cnt FROM notes WHERE is_deleted = 0 AND is_archived = 1');
     final trashResult = await db.rawQuery('SELECT COUNT(*) as cnt FROM notes WHERE is_deleted = 1');
     
-    // Updated today count
     final today = DateTime.now().toIso8601String().substring(0, 10);
     final todayResult = await db.rawQuery("SELECT COUNT(*) as cnt FROM notes WHERE is_deleted = 0 AND updated_at LIKE '$today%'");
 
-    // Assets count
     final notes = await getNotes(isDeleted: false);
     int assetCount = 0;
     for (var n in notes) {
@@ -241,3 +399,4 @@ class DatabaseHelper {
     };
   }
 }
+
